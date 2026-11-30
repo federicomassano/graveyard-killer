@@ -58,7 +58,7 @@ def ollama(answer: Any) -> Callable[[BaseHTTPRequestHandler, Fake], None]:
 def run_worker(tmp: Path, lib: Path, llm: Fake, nas: Fake) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "VAULT": str(lib), "SCRIPTS": str(SCRIPT.parent), "STATE": str(tmp / "state"),
            "OLLAMA_URL": llm.url, "GK_REMOTE_URL": nas.url, "GK_REMOTE_TOKEN": TOKEN, "TMPDIR": str(tmp),
-           "GK_CONFIG": str(tmp / "none.json"), "OLLAMA_MODEL": "test-model"}
+           "GK_CONFIG": str(tmp / "none.json"), "OLLAMA_MODEL": "test-model", "BLOCK_WAIT": "0", "BLOCK_ROUNDS": "2"}
     return subprocess.run([sys.executable, str(WORKER), "--once"], env=env, capture_output=True, text=True, timeout=300)
 
 
@@ -139,9 +139,9 @@ def test_when_instagram_asks_for_a_login_the_run_stops_with_instagram(tmp_path: 
     run_worker(tmp_path, lib, llm, nas)
 
     reads = [r for r in nas.requests if r["path"] == "/read"]
-    assert len(reads) == 1  # the second Instagram post is not even tried
+    assert len(reads) == 2  # one per round: inside a round the second Instagram post is not even tried
     notes = [p.read_text() for p in (lib / "Schede").glob("*.md")]
-    assert sum('Stato: "Da leggere"' in n for n in notes) == 2 and sum("limite di accessi anonimi" in n for n in notes) == 1
+    assert sum('Stato: "Da leggere"' in n for n in notes) == 2 and sum("limite di accessi anonimi" in n for n in notes) == 2
     assert llm.requests == []
 
 
@@ -160,3 +160,13 @@ def test_nothing_to_do_writes_nothing(tmp_path: Path, servers: Any) -> None:
     done = run_worker(tmp_path, lib, llm, nas)
 
     assert done.returncode == 0 and not (lib / "Digest").exists() and llm.requests == [] and nas.requests == []
+
+
+def test_whisper_hearing_claude_as_cloud_is_put_right(tmp_path: Path, servers: Any) -> None:
+    lib = library(tmp_path, SHARE)
+    llm, nas = servers({**GOOD, "titolo": "Setup Cloud Code per un team", "riassunto": "Con Cloud Code si usa Cloud. Un cloud provider no."})
+    run_worker(tmp_path, lib, llm, nas)
+
+    text = note(lib)
+    assert 'Titolo: "Setup Claude Code per un team"' in text
+    assert "Con Claude Code si usa Cloud. Un cloud provider no." in text  # a bare Cloud is left to the model
